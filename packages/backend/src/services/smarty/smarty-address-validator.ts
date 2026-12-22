@@ -93,8 +93,72 @@ function toResult(address: Address, lookup: SmartyLookup): AddressVerificationRe
   }
 
   const location = candidateToLocation(candidate);
-  const status = addressesMatch(address, normalizedAddress) ? "verified" : "corrected";
-  return { status, normalizedAddress, ...(location === undefined ? {} : { location }) };
+  const footnotes = parseFootnotes(candidate.analysis.footnotes);
+  const corrections = describeCorrections(address, normalizedAddress, footnotes);
+  if (corrections.length === 0) {
+    return { status: "verified", normalizedAddress, ...(location === undefined ? {} : { location }) };
+  }
+  return { status: "corrected", normalizedAddress, corrections, ...(location === undefined ? {} : { location }) };
+}
+
+/**
+ * Smarty's `analysis.footnotes` codes that mean it changed what the partner
+ * typed, per the US Street API footnotes table
+ * (https://www.smarty.com/docs/cloud/us-street-api#footnotes):
+ *
+ * - A: corrected ZIP Code (different 5-digit ZIP)
+ * - B: corrected city/state spelling
+ * - K: cardinal rule match (changed the N/S/E/W direction)
+ * - L: changed address component (directional or suffix added, changed or deleted)
+ * - M: corrected street spelling
+ * - U: unofficial city name replaced by the USPS city name
+ *
+ * Not counted, because they don't change the address itself: N (abbreviations
+ * standardized, e.g. ROAD → RD) and an added ZIP+4, which has no footnote.
+ */
+const streetChangeCodes = ["K", "L", "M"] as const;
+const cityStateChangeCodes = ["B", "U"] as const;
+
+/** Split Smarty's "#"-delimited footnotes (e.g. "A#N#") into their codes. */
+function parseFootnotes(footnotes: string | undefined): ReadonlySet<string> {
+  return new Set(
+    (footnotes ?? "")
+      .split("#")
+      .map((code) => code.trim().toUpperCase())
+      .filter((code) => code !== ""),
+  );
+}
+
+/** One short phrase per change Smarty's footnotes report, comparing what was typed with what Smarty returned. */
+function describeCorrections(typed: Address, returned: Address, footnotes: ReadonlySet<string>): string[] {
+  const corrections: string[] = [];
+
+  if (streetChangeCodes.some((code) => footnotes.has(code))) {
+    corrections.push(`street ${typed.line1.trim()} → ${returned.line1}`);
+  }
+  if (cityStateChangeCodes.some((code) => footnotes.has(code))) {
+    const cityChanged = canonical(typed.city) !== canonical(returned.city);
+    const stateChanged = canonical(typed.state) !== canonical(returned.state);
+    if (cityChanged) {
+      corrections.push(`city ${typed.city.trim()} → ${returned.city}`);
+    }
+    if (stateChanged) {
+      corrections.push(`state ${typed.state.trim()} → ${returned.state}`);
+    }
+    if (!cityChanged && !stateChanged) {
+      /* Smarty flagged a city/state fix that differs only in case or spacing; still report it. */
+      corrections.push(`city/state ${typed.city.trim()}, ${typed.state.trim()} → ${returned.city}, ${returned.state}`);
+    }
+  }
+  if (footnotes.has("A")) {
+    corrections.push(`ZIP ${zip5(typed.postalCode)} → ${zip5(returned.postalCode)}`);
+  }
+  return corrections;
+}
+
+/** The 5-digit ZIP, without any ZIP+4. */
+function zip5(postalCode: string): string {
+  return postalCode.trim().split("-")[0] ?? "";
 }
 
 function candidateToLocation(
@@ -161,16 +225,6 @@ function candidateToAddress(
     return { line1, line2, city, state, postalCode, countryCode: "US" };
   }
   return { line1, city, state, postalCode, countryCode: "US" };
-}
-
-function addressesMatch(left: Address, right: Address): boolean {
-  return (
-    canonical(left.line1) === canonical(right.line1) &&
-    canonical(left.line2 ?? "") === canonical(right.line2 ?? "") &&
-    canonical(left.city) === canonical(right.city) &&
-    canonical(left.state) === canonical(right.state) &&
-    canonical(left.postalCode) === canonical(right.postalCode)
-  );
 }
 
 function canonical(value: string): string {

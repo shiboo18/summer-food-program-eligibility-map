@@ -64,7 +64,7 @@ describe("SmartyAddressValidator", () => {
     const [result] = await validator.validate([address("1 Main St")]);
 
     expect(result?.location).toBeUndefined();
-    expect(result?.status).toBe("corrected");
+    expect(result?.status).toBe("verified");
   });
 
   test("marks an incomplete candidate as unverified rather than trusting a partial address", async () => {
@@ -96,7 +96,8 @@ describe("SmartyAddressValidator", () => {
 
     const [result] = await validator.validate([address("1 Main St")]);
 
-    expect(result?.status).toBe("corrected");
+    /* An added ZIP+4 is not a correction: Smarty sends no footnote for it. */
+    expect(result?.status).toBe("verified");
     expect(result?.normalizedAddress?.postalCode).toBe("78701-1234");
   });
 
@@ -110,7 +111,7 @@ describe("SmartyAddressValidator", () => {
     const results = await validator.validate([address("1 Main St"), address("2 Second St")]);
 
     expect(send).toHaveBeenCalledTimes(1);
-    expect(results.map((result) => result.status)).toEqual(["corrected", "verified"]);
+    expect(results.map((result) => result.status)).toEqual(["verified", "verified"]);
   });
 
   test("splits work into batches of at most 100 lookups", async () => {
@@ -176,5 +177,91 @@ describe("SmartyAddressValidator", () => {
     await expect(validator.validate([address("1 Main St")])).rejects.toThrow(
       "Smarty could not verify the addresses. Check the credentials and connection, then try again.",
     );
+  });
+
+  describe("decides corrected from Smarty's footnotes", () => {
+    function harlan(postalCode: string): Address {
+      return { line1: "112 Railroad St", city: "Harlan", state: "KY", postalCode, countryCode: "US" };
+    }
+
+    function harlanCandidate(footnotes?: string) {
+      return new SmartySDK.usStreet.Candidate({
+        delivery_line_1: "112 Railroad St",
+        components: { city_name: "Harlan", state_abbreviation: "KY", zipcode: "40831", plus4_code: "2361" },
+        ...(footnotes === undefined ? {} : { analysis: { footnotes } }),
+      });
+    }
+
+    async function validateOne(input: Address, returned: InstanceType<typeof SmartySDK.usStreet.Candidate>) {
+      const send = vi.fn(async (batch: Batch): Promise<void> => {
+        (batch.getByIndex(0) as Lookup).result.push(returned);
+      });
+      const [result] = await new SmartyAddressValidator(credentials, () => ({ send })).validate([input]);
+      return result;
+    }
+
+    test("a wrong ZIP (A#) is corrected and names the ZIP change", async () => {
+      const result = await validateOne(harlan("48187"), harlanCandidate("A#"));
+
+      expect(result?.status).toBe("corrected");
+      expect(result?.corrections).toEqual(["ZIP 48187 → 40831"]);
+    });
+
+    test("only an added ZIP+4 is verified, not corrected", async () => {
+      const result = await validateOne(harlan("40831"), harlanCandidate());
+
+      expect(result?.status).toBe("verified");
+      expect(result?.corrections).toBeUndefined();
+      expect(result?.normalizedAddress?.postalCode).toBe("40831-2361");
+    });
+
+    test("standardized abbreviations (N#) alone are verified, not corrected", async () => {
+      const typed: Address = {
+        line1: "48720 Hanford Road",
+        city: "Canton",
+        state: "MI",
+        postalCode: "48187",
+        countryCode: "US",
+      };
+      const returned = new SmartySDK.usStreet.Candidate({
+        delivery_line_1: "48720 Hanford Rd",
+        components: { city_name: "Canton", state_abbreviation: "MI", zipcode: "48187", plus4_code: "5419" },
+        analysis: { footnotes: "N#" },
+      });
+
+      const result = await validateOne(typed, returned);
+
+      expect(result?.status).toBe("verified");
+    });
+
+    test("a street spelling fix (M#) names the street change", async () => {
+      const typed: Address = { ...harlan("40831"), line1: "112 Railraod St" };
+
+      const result = await validateOne(typed, harlanCandidate("M#N#"));
+
+      expect(result?.status).toBe("corrected");
+      expect(result?.corrections).toEqual(["street 112 Railraod St → 112 Railroad St"]);
+    });
+
+    test("a city spelling fix (B#) names the city change", async () => {
+      const typed: Address = { ...harlan("40831"), city: "Harln" };
+
+      const result = await validateOne(typed, harlanCandidate("B#"));
+
+      expect(result?.status).toBe("corrected");
+      expect(result?.corrections).toEqual(["city Harln → Harlan"]);
+    });
+
+    test("several fixes are all named, street then city then ZIP", async () => {
+      const typed: Address = { ...harlan("48187"), line1: "112 Railraod St", city: "Harln" };
+
+      const result = await validateOne(typed, harlanCandidate("A#B#M#"));
+
+      expect(result?.corrections).toEqual([
+        "street 112 Railraod St → 112 Railroad St",
+        "city Harln → Harlan",
+        "ZIP 48187 → 40831",
+      ]);
+    });
   });
 });

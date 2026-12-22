@@ -76,6 +76,7 @@ export class SpreadsheetValidationService {
         verifications.set(row.rowNumber, {
           status: "corrected",
           standardizedAddress: formatAddress(result.normalizedAddress),
+          ...(result.corrections === undefined ? {} : { corrections: result.corrections }),
         });
         continue;
       }
