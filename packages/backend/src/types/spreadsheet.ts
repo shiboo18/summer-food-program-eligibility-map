@@ -38,6 +38,9 @@ export interface AddressRowsResult {
 /** Sponsor-readable deliverability verdict written into the results column. */
 export type DeliverabilityLabel = "Valid" | "Valid and corrected" | "Invalid";
 
+/** The Address Checks cell: the verdict, plus what changed when Smarty corrected the address. */
+export type DeliverabilityText = DeliverabilityLabel | `Valid and corrected: ${string}`;
+
 /**
  * Sponsor-readable rural verdict; "Not Verified" when the row was not checked.
  * The "(approximate location)" variants hedge the verdict when the row was
@@ -78,7 +81,7 @@ export type LocationLabel = "Exact address" | "Street level" | "ZIP area" | "Tow
  */
 export interface ResultAnnotation {
   readonly rowNumber: number;
-  readonly deliverability: DeliverabilityLabel;
+  readonly deliverability: DeliverabilityText;
   /** The standardized address, present only when the input was corrected. */
   readonly standardizedAddress?: string;
   readonly location?: LocationLabel;

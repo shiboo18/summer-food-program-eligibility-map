@@ -45,6 +45,21 @@ describe("toResultAnnotation", () => {
     expect(annotation.rural).toBe("Rural");
   });
 
+  test("a corrected address names what changed in the Address Checks cell", () => {
+    const annotation = toResultAnnotation(
+      4,
+      {
+        status: "corrected",
+        standardizedAddress: "112 Railroad St, Harlan, KY 40831-2361",
+        corrections: ["city Harln → Harlan", "ZIP 48187 → 40831"],
+      },
+      bothChecks,
+      row({ area: { eligibility: "eligible" }, rural: { designation: "rural" } }),
+    );
+
+    expect(annotation.deliverability).toBe("Valid and corrected: city Harln → Harlan; ZIP 48187 → 40831");
+  });
+
   test("maps a not-rural, not-eligible row", () => {
     const annotation = toResultAnnotation(4, verified, bothChecks, row({
       rural: { designation: "not-rural" },

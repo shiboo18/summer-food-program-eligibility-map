@@ -6,7 +6,14 @@ import type {
   LocationPrecision,
   RuralDesignation,
 } from "../types/eligibility.js";
-import type { AreaLabel, DeliverabilityLabel, LocationLabel, ResultAnnotation, RuralLabel } from "../types/spreadsheet.js";
+import type {
+  AreaLabel,
+  DeliverabilityLabel,
+  DeliverabilityText,
+  LocationLabel,
+  ResultAnnotation,
+  RuralLabel,
+} from "../types/spreadsheet.js";
 import { isTrustedPrecision } from "./run/geocode-quality.js";
 
 const deliverabilityLabels: Record<AddressVerificationStatus, DeliverabilityLabel> = {
@@ -46,6 +53,20 @@ const ruralLabelsApproximate: Record<RuralDesignation, RuralLabel> = {
   rural: "Rural (approximate location)",
   "not-rural": "Not Rural (approximate location)",
 };
+
+/**
+ * The Address Checks cell. A corrected row names what Smarty changed, e.g.
+ * "Valid and corrected: ZIP 48187 → 40831", so the sponsor can see which rows
+ * were really fixed and how.
+ */
+function deliverabilityText(verification: RowVerification): DeliverabilityText {
+  const label = deliverabilityLabels[verification.status];
+  const corrections = verification.corrections ?? [];
+  if (verification.status !== "corrected" || corrections.length === 0) {
+    return label;
+  }
+  return `Valid and corrected: ${corrections.join("; ")}`;
+}
 
 /** Return whether Smarty's verdict lets the row go on to the USDA checks. */
 export function isDeliverable(status: AddressVerificationStatus): boolean {
@@ -87,7 +108,7 @@ export function toResultAnnotation(
 
   return {
     rowNumber,
-    deliverability: deliverabilityLabels[verification.status],
+    deliverability: deliverabilityText(verification),
     location: locationLabels[precision],
     ...(verification.standardizedAddress !== undefined
       ? { standardizedAddress: verification.standardizedAddress }
